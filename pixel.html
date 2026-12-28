@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>পিক্সেল উড়ান</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #0d0d14;
+      color: #ffffff;
+      font-family: "Courier New", monospace;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #game-wrapper {
+      position: relative;
+      width: 100%;
+      max-width: 400px;
+      aspect-ratio: 9 / 16;
+      background-color: #161622;
+      border: 4px solid #2b2b3d;
+    }
+
+    #gameCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      image-rendering: pixelated;
+    }
+
+    /* HUD (দূরত্ব ও পজ বাটন) */
+    #hud {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      padding: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    #distance-display {
+      background: rgba(13, 13, 20, 0.75);
+      border: 2px solid #ffffff;
+      padding: 8px 12px;
+      font-size: 18px;
+      font-weight: bold;
+    }
+
+    #btn-pause {
+      pointer-events: auto;
+    }
+
+    /* পেজ ওভারলে */
+    .screen {
+      position: absolute;
+      inset: 0;
+      background: rgba(13, 13, 20, 0.85);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 18px;
+      padding: 24px;
+      text-align: center;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .game-title {
+      font-size: 32px;
+      color: #29b6f6;
+      text-shadow: 3px 3px 0 #000000;
+    }
+
+    .danger-text {
+      font-size: 28px;
+      color: #ff4444;
+      text-shadow: 2px 2px 0 #000000;
+    }
+
+    .score-text {
+      font-size: 18px;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 200px;
+    }
+
+    /* অন্তত 48px বাটন */
+    .pixel-btn {
+      min-width: 48px;
+      min-height: 48px;
+      padding: 10px 16px;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: bold;
+      color: #ffffff;
+      background-color: #2a2a3e;
+      border: 3px solid #ffffff;
+      cursor: pointer;
+    }
+
+    .pixel-btn:active {
+      transform: translateY(2px);
+    }
+
+    .pixel-btn.primary {
+      background-color: #0288d1;
+    }
+
+    .icon-btn {
+      width: 48px;
+      height: 48px;
+      padding: 0;
+      font-size: 16px;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrapper">
+    <canvas id="gameCanvas" width="360" height="640"></canvas>
+
+    <!-- ২. খেলা চলাকালীন HUD -->
+    <div id="hud" class="overlay hidden">
+      <div id="distance-display">0 মি</div>
+      <button id="btn-pause" class="pixel-btn icon-btn" aria-label="পজ">❚❚</button>
+    </div>
+
+    <!-- ১. শুরু পেজ -->
+    <div id="screen-start" class="screen">
+      <h1 class="game-title">পিক্সেল উড়ান</h1>
+      <p class="score-text">সেরা স্কোর: <span id="start-best">0</span> মি</p>
+      <div class="btn-group">
+        <button id="btn-play" class="pixel-btn primary">খেলুন</button>
+        <button id="btn-sound" class="pixel-btn">সাউন্ড: চালু</button>
+      </div>
+    </div>
+
+    <!-- ৩. পজ পেজ -->
+    <div id="screen-pause" class="screen hidden">
+      <h2>বিরতি</h2>
+      <div class="btn-group">
+        <button id="btn-resume" class="pixel-btn primary">চালিয়ে যান</button>
+        <button id="btn-pause-restart" class="pixel-btn">রিস্টার্ট</button>
+        <button id="btn-pause-home" class="pixel-btn">বের হন</button>
+      </div>
+    </div>
+
+    <!-- ৪. গেম ওভার পেজ -->
+    <div id="screen-gameover" class="screen hidden">
+      <h2 class="danger-text">গেম ওভার</h2>
+      <p class="score-text">এবারের দূরত্ব: <span id="over-score">0</span> মি</p>
+      <p class="score-text">সেরা স্কোর: <span id="over-best">0</span> মি</p>
+      <div class="btn-group">
+        <button id="btn-restart" class="pixel-btn primary">আবার খেলুন</button>
+        <button id="btn-home" class="pixel-btn">হোম</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // === কনফিগারেশন ও ধ্রুবক ===
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const STATE = {
+      START: "START",
+      PLAYING: "PLAYING",
+      PAUSED: "PAUSED",
+      GAME_OVER: "GAME_OVER"
+    };
+
+    const STORAGE_KEY_BEST = "pixel_uran_best_score";
+    const STORAGE_KEY_SOUND = "pixel_uran_sound_enabled";
+    const GAME_OVER_DELAY_MS = 500; // আধা সেকেন্ড বিরতি
+
+    // === গেম স্টেট ডেটা ===
+    let currentState = STATE.START;
+    let lastTime = 0;
+    let gameOverTimestamp = 0;
+    let soundEnabled = loadSoundEnabled();
+
+    let distance = 0;
+    let bestScore = loadBestScore();
+    let bgOffset = 0;
+
+    // চরিত্র (উজ্জ্বল নীল)
+    const player = {
+      x: 80,
+      y: 300,
+      size: 28,
+      vy: 0,
+      gravity: 1150,
+      jumpForce: -380
+    };
+
+    // বাধা (কাঁটা ও করাত)
+    let obstacles = [];
+    let spawnTimer = 0;
+    const OBSTACLE_SPEED = 170;
+    const WALL_HEIGHT = 28;
+
+    // === DOM উপাদান ===
+    const hud = document.getElementById("hud");
+    const distanceDisplay = document.getElementById("distance-display");
+
+    const screenStart = document.getElementById("screen-start");
+    const screenPause = document.getElementById("screen-pause");
+    const screenGameOver = document.getElementById("screen-gameover");
+
+    const startBestEl = document.getElementById("start-best");
+    const overScoreEl = document.getElementById("over-score");
+    const overBestEl = document.getElementById("over-best");
+    const btnSound = document.getElementById("btn-sound");
+
+    // === Web Audio রেট্রো সাউন্ড ইঞ্জিন ===
+    const SoundFX = (() => {
+      let audioCtx = null;
+
+      function ensureContext() {
+        if (!soundEnabled) return null;
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return null;
+
+        if (!audioCtx) {
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
+      function playTone({ freqStart, freqEnd, duration, type = "square", volume = 0.08, delay = 0 }) {
+        const ctxAudio = ensureContext();
+        if (!ctxAudio) return;
+
+        const now = ctxAudio.currentTime + delay;
+        const osc = ctxAudio.createOscillator();
+        const gain = ctxAudio.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freqStart, now);
+        if (freqEnd !== undefined) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+        }
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+        osc.connect(gain);
+        gain.connect(ctxAudio.destination);
+
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      }
+
+      function playJump() {
+        playTone({ freqStart: 320, freqEnd: 620, duration: 0.09, type: "square", volume: 0.06 });
+      }
+
+      function playClick() {
+        playTone({ freqStart: 520, freqEnd: 440, duration: 0.045, type: "triangle", volume: 0.07 });
+      }
+
+      function playGameOver() {
+        playTone({ freqStart: 260, freqEnd: 75, duration: 0.28, type: "sawtooth", volume: 0.09 });
+        playTone({ freqStart: 150, freqEnd: 55, duration: 0.24, type: "square", volume: 0.06, delay: 0.1 });
+      }
+
+      function playRecord() {
+        playTone({ freqStart: 523, freqEnd: 523, duration: 0.08, type: "square", volume: 0.06, delay: 0 });
+        playTone({ freqStart: 659, freqEnd: 659, duration: 0.08, type: "square", volume: 0.06, delay: 0.09 });
+        playTone({ freqStart: 784, freqEnd: 1046, duration: 0.16, type: "square", volume: 0.07, delay: 0.18 });
+      }
+
+      return { playJump, playClick, playGameOver, playRecord };
+    })();
+
+    // === localStorage (try/catch সহ) ===
+    function loadBestScore() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_BEST);
+        return saved ? parseInt(saved, 10) || 0 : 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    function saveBestScore(score) {
+      try {
+        localStorage.setItem(STORAGE_KEY_BEST, String(score));
+      } catch (e) {
+        // স্টোরেজ ব্লক থাকলে নীরবে এড়িয়ে যাওয়া হবে
+      }
+    }
+
+    function loadSoundEnabled() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_SOUND);
+        return saved === null ? true : saved === "true";
+      } catch (e) {
+        return true;
+      }
+    }
+
+    function saveSoundEnabled(enabled) {
+      try {
+        localStorage.setItem(STORAGE_KEY_SOUND, String(enabled));
+      } catch (e) {
+        // স্টোরেজ ব্লক থাকলে নীরবে এড়িয়ে যাওয়া হবে
+      }
+    }
+
+    function updateSoundButtonUI() {
+      btnSound.textContent = soundEnabled ? "সাউন্ড: চালু" : "সাউন্ড: বন্ধ";
+    }
+
+    // === পেজ ও স্টেট ব্যবস্থাপনা ===
+    function setState(newState) {
+      currentState = newState;
+
+      hud.classList.add("hidden");
+      screenStart.classList.add("hidden");
+      screenPause.classList.add("hidden");
+      screenGameOver.classList.add("hidden");
+
+      if (newState === STATE.START) {
+        startBestEl.textContent = bestScore;
+        screenStart.classList.remove("hidden");
+      } else if (newState === STATE.PLAYING) {
+        hud.classList.remove("hidden");
+        lastTime = performance.now();
+      } else if (newState === STATE.PAUSED) {
+        hud.classList.remove("hidden");
+        screenPause.classList.remove("hidden");
+      } else if (newState === STATE.GAME_OVER) {
+        gameOverTimestamp = performance.now();
+        overScoreEl.textContent = Math.floor(distance);
+        overBestEl.textContent = bestScore;
+        screenGameOver.classList.remove("hidden");
+      }
+    }
+
+    function resetGame() {
+      player.y = canvas.height / 2;
+      player.vy = 0;
+      obstacles = [];
+      spawnTimer = 0.8;
+      distance = 0;
+      distanceDisplay.textContent = "0 মি";
+    }
+
+    function startNewGame() {
+      resetGame();
+      setState(STATE.PLAYING);
+      jump();
+    }
+
+    function triggerGameOver() {
+      const finalDist = Math.floor(distance);
+      let isNewRecord = false;
+      if (finalDist > bestScore) {
+        bestScore = finalDist;
+        saveBestScore(bestScore);
+        isNewRecord = true;
+      }
+      SoundFX.playGameOver();
+      if (isNewRecord && finalDist > 0) {
+        SoundFX.playRecord();
+      }
+      setState(STATE.GAME_OVER);
+    }
+
+    function canAcceptGameOverInput() {
+      return performance.now() - gameOverTimestamp >= GAME_OVER_DELAY_MS;
+    }
+
+    // === ইনপুট ও বাটন ইভেন্ট ===
+    function jump() {
+      if (currentState === STATE.PLAYING) {
+        player.vy = player.jumpForce;
+        SoundFX.playJump();
+      }
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      if (currentState === STATE.PLAYING) {
+        jump();
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        if (currentState === STATE.PLAYING) {
+          jump();
+        } else if (currentState === STATE.GAME_OVER && canAcceptGameOverInput()) {
+          SoundFX.playClick();
+          startNewGame();
+        }
+      }
+    });
+
+    document.getElementById("btn-play").addEventListener("click", () => {
+      SoundFX.playClick();
+      startNewGame();
+    });
+
+    btnSound.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      saveSoundEnabled(soundEnabled);
+      updateSoundButtonUI();
+      if (soundEnabled) {
+        SoundFX.playClick();
+      }
+    });
+
+    document.getElementById("btn-pause").addEventListener("click", () => {
+      if (currentState === STATE.PLAYING) {
+        SoundFX.playClick();
+        setState(STATE.PAUSED);
+      }
+    });
+
+    document.getElementById("btn-resume").addEventListener("click", () => {
+      if (currentState === STATE.PAUSED) {
+        SoundFX.playClick();
+        setState(STATE.PLAYING);
+      }
+    });
+
+    document.getElementById("btn-pause-restart").addEventListener("click", () => {
+      SoundFX.playClick();
+      startNewGame();
+    });
+
+    document.getElementById("btn-pause-home").addEventListener("click", () => {
+      SoundFX.playClick();
+      resetGame();
+      setState(STATE.START);
+    });
+
+    document.getElementById("btn-restart").addEventListener("click", () => {
+      if (canAcceptGameOverInput()) {
+        SoundFX.playClick();
+        startNewGame();
+      }
+    });
+
+    document.getElementById("btn-home").addEventListener("click", () => {
+      if (canAcceptGameOverInput()) {
+        SoundFX.playClick();
+        resetGame();
+        setState(STATE.START);
+      }
+    });
+
+    function autoPause() {
+      if (currentState === STATE.PLAYING) {
+        setState(STATE.PAUSED);
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) autoPause();
+    });
+    window.addEventListener("blur", autoPause);
+
+    // === বাধা তৈরি (কাঁটা ও করাত) ===
+    function spawnObstacle() {
+      const isSaw = Math.random() < 0.5;
+      if (isSaw) {
+        const radius = 22;
+        const minY = WALL_HEIGHT + radius + 30;
+        const maxY = canvas.height - WALL_HEIGHT - radius - 30;
+        obstacles.push({
+          type: "saw",
+          x: canvas.width + radius,
+          y: minY + Math.random() * (maxY - minY),
+          radius,
+          angle: 0
+        });
+      } else {
+        const fromTop = Math.random() < 0.5;
+        const height = 70 + Math.random() * 110;
+        const width = 34;
+        obstacles.push({
+          type: "spike",
+          x: canvas.width,
+          y: fromTop ? WALL_HEIGHT : canvas.height - WALL_HEIGHT - height,
+          width,
+          height,
+          fromTop
+        });
+      }
+    }
+
+    // === আপডেট (Delta Time সহ) ===
+    function update(dt) {
+      if (currentState !== STATE.PLAYING) return;
+
+      bgOffset = (bgOffset + OBSTACLE_SPEED * 0.4 * dt) % 40;
+
+      distance += (OBSTACLE_SPEED * dt) / 25;
+      distanceDisplay.textContent = `${Math.floor(distance)} মি`;
+
+      player.vy += player.gravity * dt;
+      player.y += player.vy * dt;
+
+      if (player.y < WALL_HEIGHT || player.y + player.size > canvas.height - WALL_HEIGHT) {
+        triggerGameOver();
+        return;
+      }
+
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnObstacle();
+        spawnTimer = 1.3 + Math.random() * 0.6;
+      }
+
+      const px = player.x + 4;
+      const py = player.y + 4;
+      const ps = player.size - 8;
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const obs = obstacles[i];
+        obs.x -= OBSTACLE_SPEED * dt;
+
+        if (obs.type === "saw") {
+          obs.angle += 6 * dt;
+          const hitRadius = obs.radius - 5;
+          const cx = Math.max(px, Math.min(obs.x, px + ps));
+          const cy = Math.max(py, Math.min(obs.y, py + ps));
+          const dx = obs.x - cx;
+          const dy = obs.y - cy;
+          if (dx * dx + dy * dy < hitRadius * hitRadius) {
+            triggerGameOver();
+            return;
+          }
+          if (obs.x + obs.radius < 0) obstacles.splice(i, 1);
+        } else {
+          const ox = obs.x + 5;
+          const oy = obs.y + 5;
+          const ow = obs.width - 10;
+          const oh = obs.height - 10;
+          if (px < ox + ow && px + ps > ox && py < oy + oh && py + ps > oy) {
+            triggerGameOver();
+            return;
+          }
+          if (obs.x + obs.width < 0) obstacles.splice(i, 1);
+        }
+      }
+    }
+
+    // === আঁকা (পিক্সেল আর্ট স্টাইল) ===
+    function draw() {
+      ctx.fillStyle = "#161622";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "#222236";
+      ctx.lineWidth = 2;
+      for (let x = -bgOffset; x < canvas.width + 40; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, WALL_HEIGHT);
+        ctx.lineTo(x + 12, canvas.height / 2);
+        ctx.lineTo(x, canvas.height - WALL_HEIGHT);
+        ctx.stroke();
+      }
+
+      for (const obs of obstacles) {
+        if (obs.type === "saw") {
+          ctx.save();
+          ctx.translate(obs.x, obs.y);
+          ctx.rotate(obs.angle);
+          ctx.shadowColor = "#ff2a2a";
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = "#c62828";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2;
+
+          ctx.beginPath();
+          const teeth = 8;
+          for (let i = 0; i < teeth * 2; i++) {
+            const r = i % 2 === 0 ? obs.radius : obs.radius - 7;
+            const a = (i * Math.PI) / teeth;
+            if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+            else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.shadowColor = "#ff2a2a";
+          ctx.shadowBlur = 8;
+          ctx.fillStyle = "#d32f2f";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          if (obs.fromTop) {
+            ctx.moveTo(obs.x, obs.y);
+            ctx.lineTo(obs.x + obs.width, obs.y);
+            ctx.lineTo(obs.x + obs.width / 2, obs.y + obs.height);
+          } else {
+            ctx.moveTo(obs.x, obs.y + obs.height);
+            ctx.lineTo(obs.x + obs.width, obs.y + obs.height);
+            ctx.lineTo(obs.x + obs.width / 2, obs.y);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      drawBrickWall(0);
+      drawBrickWall(canvas.height - WALL_HEIGHT);
+
+      ctx.fillStyle = "#29b6f6";
+      ctx.fillRect(player.x, player.y, player.size, player.size);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(player.x, player.y, player.size, player.size);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(player.x + 18, player.y + 6, 6, 6);
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(player.x + 21, player.y + 8, 3, 3);
+    }
+
+    function drawBrickWall(y) {
+      ctx.fillStyle = "#2a1f2d";
+      ctx.fillRect(0, y, canvas.width, WALL_HEIGHT);
+      ctx.strokeStyle = "#45334a";
+      ctx.lineWidth = 2;
+      for (let x = 0; x < canvas.width; x += 30) {
+        ctx.strokeRect(x, y, 30, WALL_HEIGHT / 2);
+        ctx.strokeRect(x - 15, y + WALL_HEIGHT / 2, 30, WALL_HEIGHT / 2);
+      }
+    }
+
+    // === মূল গেম লুপ ===
+    function gameLoop(now) {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      update(dt);
+      draw();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // শুরু করা
+    updateSoundButtonUI();
+    setState(STATE.START);
+    lastTime = performance.now();
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
